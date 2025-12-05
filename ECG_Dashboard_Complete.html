@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ECG Dashboard Complet - AI + Medical Analytics</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <style>
+        body {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            padding: 10px;
+        }
+        .card {
+            background: rgba(255,255,255,0.95);
+            color: #333;
+            border: none;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+            margin-bottom: 15px;
+        }
+        .card-header {
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            color: white;
+            font-weight: bold;
+            border-radius: 15px 15px 0 0 !important;
+            padding: 10px 15px;
+        }
+        .status-online {
+            color: #28a745;
+            animation: pulse 2s infinite;
+        }
+        .status-offline {
+            color: #dc3545;
+        }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+        .metric-box {
+            text-align: center;
+            padding: 15px;
+            background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+            border-radius: 10px;
+            color: white;
+            margin: 10px 0;
+        }
+        .metric-box.blue {
+            background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);
+        }
+        .metric-box.green {
+            background: linear-gradient(135deg, #43e97b 0%, #38f9d7 100%);
+        }
+        .metric-box.orange {
+            background: linear-gradient(135deg, #fa709a 0%, #fee140 100%);
+        }
+        .metric-value {
+            font-size: 2.5em;
+            font-weight: bold;
+        }
+        .metric-label {
+            font-size: 0.85em;
+            opacity: 0.9;
+        }
+        #ecgChart, #qualityChart {
+            height: 250px !important;
+        }
+        .btn-connect {
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            border: none;
+            padding: 10px 30px;
+            font-weight: bold;
+        }
+        .alert-item {
+            padding: 10px;
+            margin: 5px 0;
+            border-radius: 8px;
+            border-left: 4px solid;
+            font-size: 0.9em;
+        }
+        .alert-warning {
+            background: #fff3cd;
+            border-color: #ffc107;
+            color: #856404;
+        }
+        .alert-critical {
+            background: #f8d7da;
+            border-color: #dc3545;
+            color: #721c24;
+        }
+        .alert-info {
+            background: #d1ecf1;
+            border-color: #17a2b8;
+            color: #0c5460;
+        }
+        .alert-success {
+            background: #d4edda;
+            border-color: #28a745;
+            color: #155724;
+        }
+        .progress {
+            height: 25px;
+            font-size: 0.9em;
+        }
+    </style>
+</head>
+<body>
+    <div class="container-fluid">
+        <div class="row mb-3">
+            <div class="col-12 text-center">
+                <h2><i class="fas fa-heartbeat"></i> ECG Dashboard Complet - AI + Medical Analytics</h2>
+                <span id="statusIcon" class="fas fa-circle status-offline"></span>
+                <span id="statusText">Déconnecté</span>
+                <button class="btn btn-connect btn-sm ms-3" id="connectBtn" onclick="connect()">
+                    <i class="fas fa-play"></i> Démarrer
+                </button>
+                <button class="btn btn-danger btn-sm ms-2 d-none" id="disconnectBtn" onclick="disconnect()">
+                    <i class="fas fa-stop"></i> Arrêter
+                </button>
+            </div>
+        </div>
+
+        <div class="row">
+            <!-- Graphiques principaux -->
+            <div class="col-lg-8">
+                <div class="card">
+                    <div class="card-header">
+                        <i class="fas fa-chart-line"></i> Signal ECG Temps Réel
+                        <span class="float-end" id="dataRate">0 pts/s</span>
+                    </div>
+                    <div class="card-body p-2">
+                        <canvas id="ecgChart"></canvas>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <i class="fas fa-brain"></i> Qualité Reconstruction LSTM vs GP vs Fusion
+                    </div>
+                    <div class="card-body p-2">
+                        <canvas id="qualityChart"></canvas>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <i class="fas fa-chart-bar"></i> Métriques Détaillées
+                    </div>
+                    <div class="card-body">
+                        <div class="row text-center">
+                            <div class="col-4">
+                                <small class="text-muted">LSTM Quality</small>
+                                <div class="progress">
+                                    <div id="lstmBar" class="progress-bar bg-info" style="width: 0%">0%</div>
+                                </div>
+                            </div>
+                            <div class="col-4">
+                                <small class="text-muted">GP Quality</small>
+                                <div class="progress">
+                                    <div id="gpBar" class="progress-bar bg-warning" style="width: 0%">0%</div>
+                                </div>
+                            </div>
+                            <div class="col-4">
+                                <small class="text-muted">Fusion Quality</small>
+                                <div class="progress">
+                                    <div id="fusionBar" class="progress-bar bg-success" style="width: 0%">0%</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="row mt-3 text-center small">
+                            <div class="col-3">
+                                <strong>MSE LSTM:</strong> <span id="mseLstm">--</span>
+                            </div>
+                            <div class="col-3">
+                                <strong>MSE GP:</strong> <span id="mseGp">--</span>
+                            </div>
+                            <div class="col-3">
+                                <strong>MSE Fusion:</strong> <span id="mseFusion">--</span>
+                            </div>
+                            <div class="col-3">
+                                <strong>Méthode:</strong> <span id="bestMethod" class="badge bg-primary">--</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Panneau latéral -->
+            <div class="col-lg-4">
+                <div class="metric-box">
+                    <div class="metric-value" id="heartRate">--</div>
+                    <div class="metric-label">
+                        <i class="fas fa-heart"></i> BPM (Battements/min)
+                    </div>
+                    <div class="mt-2">
+                        <span class="badge bg-light text-dark" id="rhythmStatus">En attente...</span>
+                    </div>
+                </div>
+
+                <div class="metric-box blue">
+                    <div class="metric-value" id="lstmQuality">--</div>
+                    <div class="metric-label">
+                        <i class="fas fa-brain"></i> Qualité Reconstruction %
+                    </div>
+                    <div class="mt-2">
+                        <span class="badge bg-light text-dark" id="qualityLabel">--</span>
+                    </div>
+                </div>
+
+                <div class="row">
+                    <div class="col-6">
+                        <div class="metric-box green" style="padding: 10px;">
+                            <div class="metric-value" style="font-size: 1.8em;" id="pointsReceived">0</div>
+                            <div class="metric-label" style="font-size: 0.75em;">
+                                <i class="fas fa-database"></i> Points Reçus
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <div class="metric-box orange" style="padding: 10px;">
+                            <div class="metric-value" style="font-size: 1.8em;" id="rPeaks">0</div>
+                            <div class="metric-label" style="font-size: 0.75em;">
+                                <i class="fas fa-heartbeat"></i> Pics R
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <i class="fas fa-bell"></i> Alertes Médicales
+                        <span class="badge bg-danger float-end" id="alertCount">0</span>
+                    </div>
+                    <div class="card-body" id="alertsContainer" style="max-height: 250px; overflow-y: auto;">
+                        <div class="alert-item alert-success">
+                            <i class="fas fa-check-circle"></i> Système prêt
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <i class="fas fa-info-circle"></i> Informations Système
+                    </div>
+                    <div class="card-body small">
+                        <div class="d-flex justify-content-between mb-2">
+                            <span>Modèle:</span>
+                            <strong id="modelType">--</strong>
+                        </div>
+                        <div class="d-flex justify-content-between mb-2">
+                            <span>Compression:</span>
+                            <strong id="compressionRate">96%</strong>
+                        </div>
+                        <div class="d-flex justify-content-between mb-2">
+                            <span>Points reconstruits:</span>
+                            <strong id="pointsReconstructed">0</strong>
+                        </div>
+                        <div class="d-flex justify-content-between">
+                            <span>Cycles analysés:</span>
+                            <strong id="cyclesAnalyzed">0</strong>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let ws = null;
+        let ecgData = [];
+        let timestamps = [];
+        let qualityHistory = {lstm: [], gp: [], fusion: []};
+        let messageCount = 0;
+        let startTime = null;
+        let alertCount = 0;
+        const MAX_POINTS = 200;
+
+        // Graphique ECG
+        const ctxEcg = document.getElementById('ecgChart').getContext('2d');
+        const ecgChart = new Chart(ctxEcg, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [{
+                    label: 'ECG Signal',
+                    data: [],
+                    borderColor: '#e74c3c',
+                    backgroundColor: 'rgba(231, 76, 60, 0.1)',
+                    borderWidth: 2,
+                    tension: 0.4,
+                    pointRadius: 0,
+                    fill: true
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: false,
+                scales: {
+                    x: { display: true, title: { display: true, text: 'Temps (s)' } },
+                    y: { display: true, title: { display: true, text: 'Amplitude (mV)' } }
+                },
+                plugins: { legend: { display: false } }
+            }
+        });
+
+        // Graphique Qualité
+        const ctxQuality = document.getElementById('qualityChart').getContext('2d');
+        const qualityChart = new Chart(ctxQuality, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [
+                    {
+                        label: 'LSTM',
+                        data: [],
+                        borderColor: '#3498db',
+                        backgroundColor: 'rgba(52, 152, 219, 0.1)',
+                        borderWidth: 2,
+                        tension: 0.4
+                    },
+                    {
+                        label: 'Gaussian Process',
+                        data: [],
+                        borderColor: '#f39c12',
+                        backgroundColor: 'rgba(243, 156, 18, 0.1)',
+                        borderWidth: 2,
+                        tension: 0.4
+                    },
+                    {
+                        label: 'Fusion',
+                        data: [],
+                        borderColor: '#27ae60',
+                        backgroundColor: 'rgba(39, 174, 96, 0.1)',
+                        borderWidth: 2,
+                        tension: 0.4
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: false,
+                scales: {
+                    x: { display: true, title: { display: true, text: 'Cycles' } },
+                    y: { display: true, title: { display: true, text: 'Qualité (%)' }, min: 0, max: 100 }
+                }
+            }
+        });
+
+        function connect() {
+            console.log('Connexion au pont WebSocket...');
+            ws = new WebSocket('ws://localhost:8765');
+
+            ws.onopen = () => {
+                console.log('✅ Connecté !');
+                updateStatus(true);
+                startTime = Date.now();
+            };
+
+            ws.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    
+                    // Données ECG brutes
+                    if (data.amplitude !== undefined && data.type !== "reconstructed") {
+                        ecgData.push(data.amplitude);
+                        timestamps.push(data.timestamp);
+                        
+                        if (ecgData.length > MAX_POINTS) {
+                            ecgData.shift();
+                            timestamps.shift();
+                        }
+                        
+                        ecgChart.data.labels = timestamps.map(t => t.toFixed(2));
+                        ecgChart.data.datasets[0].data = ecgData;
+                        ecgChart.update('none');
+                        
+                        messageCount++;
+                        if (startTime) {
+                            const rate = (messageCount / ((Date.now() - startTime) / 1000)).toFixed(1);
+                            document.getElementById('dataRate').textContent = rate + ' pts/s';
+                        }
+                    }
+                    
+                    // Métriques LSTM
+                    else if (data.best_quality !== undefined) {
+                        handleMetrics(data);
+                    }
+                    
+                    // Alertes médicales
+                    else if (data.type && data.severity) {
+                        handleAlert(data);
+                    }
+                    
+                } catch (error) {
+                    console.error('Erreur:', error);
+                }
+            };
+
+            ws.onerror = (error) => {
+                console.error('Erreur WebSocket:', error);
+                alert('⚠️ Erreur: Vérifiez que le Bridge est lancé !');
+            };
+
+            ws.onclose = () => {
+                console.log('❌ Déconnecté');
+                updateStatus(false);
+            };
+        }
+
+        function handleMetrics(metrics) {
+            // Mise à jour métriques principales
+            document.getElementById('heartRate').textContent = Math.round(metrics.bpm);
+            document.getElementById('lstmQuality').textContent = metrics.best_quality.toFixed(1);
+            document.getElementById('qualityLabel').textContent = metrics.quality_label;
+            document.getElementById('pointsReceived').textContent = metrics.points_received;
+            document.getElementById('rPeaks').textContent = metrics.r_peaks_detected;
+            document.getElementById('modelType').textContent = metrics.model_type;
+            document.getElementById('pointsReconstructed').textContent = metrics.points_reconstructed;
+            
+            // Barres de progression
+            document.getElementById('lstmBar').style.width = metrics.lstm_quality + '%';
+            document.getElementById('lstmBar').textContent = metrics.lstm_quality.toFixed(1) + '%';
+            document.getElementById('gpBar').style.width = metrics.gp_quality + '%';
+            document.getElementById('gpBar').textContent = metrics.gp_quality.toFixed(1) + '%';
+            document.getElementById('fusionBar').style.width = metrics.fusion_quality + '%';
+            document.getElementById('fusionBar').textContent = metrics.fusion_quality.toFixed(1) + '%';
+            
+            // MSE
+            document.getElementById('mseLstm').textContent = metrics.mse_lstm.toFixed(6);
+            document.getElementById('mseGp').textContent = metrics.mse_gp.toFixed(6);
+            document.getElementById('mseFusion').textContent = metrics.mse_fusion.toFixed(6);
+            document.getElementById('bestMethod').textContent = metrics.best_method.toUpperCase();
+            
+            // Status rythme cardiaque
+            let rhythmClass = 'bg-success';
+            let rhythmText = 'Normal';
+            if (metrics.bpm < 60) {
+                rhythmClass = 'bg-warning';
+                rhythmText = 'Bradycardie';
+            } else if (metrics.bpm > 100) {
+                rhythmClass = 'bg-danger';
+                rhythmText = 'Tachycardie';
+            }
+            const rhythmBadge = document.getElementById('rhythmStatus');
+            rhythmBadge.className = 'badge ' + rhythmClass;
+            rhythmBadge.textContent = rhythmText + ' (' + Math.round(metrics.bpm) + ' BPM)';
+            
+            // Graphique qualité
+            qualityHistory.lstm.push(metrics.lstm_quality);
+            qualityHistory.gp.push(metrics.gp_quality);
+            qualityHistory.fusion.push(metrics.fusion_quality);
+            
+            if (qualityHistory.lstm.length > 20) {
+                qualityHistory.lstm.shift();
+                qualityHistory.gp.shift();
+                qualityHistory.fusion.shift();
+            }
+            
+            qualityChart.data.labels = Array.from({length: qualityHistory.lstm.length}, (_, i) => i + 1);
+            qualityChart.data.datasets[0].data = qualityHistory.lstm;
+            qualityChart.data.datasets[1].data = qualityHistory.gp;
+            qualityChart.data.datasets[2].data = qualityHistory.fusion;
+            qualityChart.update('none');
+            
+            document.getElementById('cyclesAnalyzed').textContent = qualityHistory.lstm.length;
+        }
+
+        function handleAlert(alert) {
+            const container = document.getElementById('alertsContainer');
+            const alertDiv = document.createElement('div');
+            
+            let alertClass = 'alert-info';
+            let icon = 'info-circle';
+            if (alert.severity === 'warning') {
+                alertClass = 'alert-warning';
+                icon = 'exclamation-triangle';
+            } else if (alert.severity === 'critical') {
+                alertClass = 'alert-critical';
+                icon = 'times-circle';
+            }
+            
+            alertDiv.className = `alert-item ${alertClass}`;
+            alertDiv.innerHTML = `<i class="fas fa-${icon}"></i> <strong>${alert.type}:</strong> ${alert.message}`;
+            
+            container.insertBefore(alertDiv, container.firstChild);
+            
+            while (container.children.length > 10) {
+                container.removeChild(container.lastChild);
+            }
+            
+            alertCount++;
+            document.getElementById('alertCount').textContent = alertCount;
+        }
+
+        function disconnect() {
+            if (ws) {
+                ws.close();
+                updateStatus(false);
+            }
+        }
+
+        function updateStatus(connected) {
+            const statusIcon = document.getElementById('statusIcon');
+            const statusText = document.getElementById('statusText');
+            const connectBtn = document.getElementById('connectBtn');
+            const disconnectBtn = document.getElementById('disconnectBtn');
+
+            if (connected) {
+                statusIcon.className = 'fas fa-circle status-online';
+                statusText.textContent = 'Connecté';
+                connectBtn.classList.add('d-none');
+                disconnectBtn.classList.remove('d-none');
+            } else {
+                statusIcon.className = 'fas fa-circle status-offline';
+                statusText.textContent = 'Déconnecté';
+                connectBtn.classList.remove('d-none');
+                disconnectBtn.classList.add('d-none');
+            }
+        }
+    </script>
+</body>
+</html>

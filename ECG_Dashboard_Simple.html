@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ECG Dashboard - Simple & Real-Time</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <style>
+        body {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            padding: 20px;
+        }
+        .card {
+            background: rgba(255,255,255,0.95);
+            color: #333;
+            border: none;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+            margin-bottom: 20px;
+        }
+        .card-header {
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            color: white;
+            font-weight: bold;
+            border-radius: 15px 15px 0 0 !important;
+            padding: 15px;
+        }
+        .status-online {
+            color: #28a745;
+            animation: pulse 2s infinite;
+        }
+        .status-offline {
+            color: #dc3545;
+        }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+        .metric-box {
+            text-align: center;
+            padding: 20px;
+            background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+            border-radius: 10px;
+            color: white;
+            margin: 10px 0;
+        }
+        .metric-value {
+            font-size: 3em;
+            font-weight: bold;
+        }
+        .metric-label {
+            font-size: 0.9em;
+            opacity: 0.9;
+        }
+        #ecgChart {
+            height: 400px !important;
+        }
+        .btn-connect {
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            border: none;
+            padding: 10px 30px;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <div class="container-fluid">
+        <div class="row mb-4">
+            <div class="col-12 text-center">
+                <h1><i class="fas fa-heartbeat"></i> ECG Real-Time Dashboard</h1>
+                <p>Edge Computing + LSTM Reconstruction</p>
+            </div>
+        </div>
+
+        <div class="row">
+            <div class="col-lg-9">
+                <div class="card">
+                    <div class="card-header">
+                        <i class="fas fa-chart-line"></i> Signal ECG en Temps Réel
+                        <span class="float-end">
+                            <i class="fas fa-circle" id="statusIcon"></i>
+                            <span id="statusText">Déconnecté</span>
+                        </span>
+                    </div>
+                    <div class="card-body">
+                        <canvas id="ecgChart"></canvas>
+                        <div class="text-center mt-3">
+                            <button class="btn btn-connect btn-lg" id="connectBtn" onclick="connect()">
+                                <i class="fas fa-play"></i> Démarrer
+                            </button>
+                            <button class="btn btn-danger btn-lg d-none" id="disconnectBtn" onclick="disconnect()">
+                                <i class="fas fa-stop"></i> Arrêter
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-3">
+                <div class="metric-box">
+                    <div class="metric-value" id="heartRate">--</div>
+                    <div class="metric-label">
+                        <i class="fas fa-heart"></i> BPM
+                    </div>
+                </div>
+
+                <div class="metric-box" style="background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);">
+                    <div class="metric-value" id="messageCount">0</div>
+                    <div class="metric-label">
+                        <i class="fas fa-envelope"></i> Messages
+                    </div>
+                </div>
+
+                <div class="metric-box" style="background: linear-gradient(135deg, #43e97b 0%, #38f9d7 100%);">
+                    <div class="metric-value" id="duration">00:00</div>
+                    <div class="metric-label">
+                        <i class="fas fa-clock"></i> Durée
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <i class="fas fa-info-circle"></i> Stats
+                    </div>
+                    <div class="card-body">
+                        <small>
+                            <div class="d-flex justify-content-between mb-2">
+                                <span>Points affichés:</span>
+                                <strong id="pointsDisplayed">0</strong>
+                            </div>
+                            <div class="d-flex justify-content-between mb-2">
+                                <span>Débit:</span>
+                                <strong id="dataRate">0 pts/s</strong>
+                            </div>
+                            <div class="d-flex justify-content-between">
+                                <span>Pics R détectés:</span>
+                                <strong id="rPeaks">0</strong>
+                            </div>
+                        </small>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let ws = null;
+        let ecgData = [];
+        let timestamps = [];
+        let messageCount = 0;
+        let startTime = null;
+        const MAX_POINTS = 200;
+
+        // Initialisation du graphique
+        const ctx = document.getElementById('ecgChart').getContext('2d');
+        const ecgChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [{
+                    label: 'ECG',
+                    data: [],
+                    borderColor: '#e74c3c',
+                    backgroundColor: 'rgba(231, 76, 60, 0.1)',
+                    borderWidth: 2,
+                    tension: 0.4,
+                    pointRadius: 0,
+                    fill: true
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: false,
+                scales: {
+                    x: {
+                        display: true,
+                        title: { display: true, text: 'Temps (s)' }
+                    },
+                    y: {
+                        display: true,
+                        title: { display: true, text: 'Amplitude (mV)' }
+                    }
+                },
+                plugins: {
+                    legend: { display: false }
+                }
+            }
+        });
+
+        function connect() {
+            console.log('Connexion au pont WebSocket...');
+            ws = new WebSocket('ws://localhost:8765');
+
+            ws.onopen = () => {
+                console.log('✅ Connecté !');
+                updateStatus(true);
+                startTime = Date.now();
+                updateDuration();
+            };
+
+            ws.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    console.log('Message reçu:', data);
+                    
+                    // Ajouter au graphique
+                    ecgData.push(data.amplitude);
+                    timestamps.push(data.timestamp);
+                    
+                    if (ecgData.length > MAX_POINTS) {
+                        ecgData.shift();
+                        timestamps.shift();
+                    }
+                    
+                    // Mettre à jour le graphique
+                    ecgChart.data.labels = timestamps.map(t => t.toFixed(2));
+                    ecgChart.data.datasets[0].data = ecgData;
+                    ecgChart.update('none');
+                    
+                    // Mettre à jour les stats
+                    messageCount++;
+                    document.getElementById('messageCount').textContent = messageCount;
+                    document.getElementById('pointsDisplayed').textContent = ecgData.length;
+                    
+                    // Calcul du débit
+                    if (startTime) {
+                        const elapsed = (Date.now() - startTime) / 1000;
+                        const rate = (messageCount / elapsed).toFixed(1);
+                        document.getElementById('dataRate').textContent = rate + ' pts/s';
+                    }
+                    
+                    // Détection simple de BPM
+                    detectHeartRate();
+                    
+                } catch (error) {
+                    console.error('Erreur:', error);
+                }
+            };
+
+            ws.onerror = (error) => {
+                console.error('Erreur WebSocket:', error);
+                alert('⚠️ Erreur de connexion. Assurez-vous que le pont (ECG Bridge.py) est lancé !');
+            };
+
+            ws.onclose = () => {
+                console.log('❌ Déconnecté');
+                updateStatus(false);
+            };
+        }
+
+        function disconnect() {
+            if (ws) {
+                ws.close();
+                updateStatus(false);
+            }
+        }
+
+        function updateStatus(connected) {
+            const statusIcon = document.getElementById('statusIcon');
+            const statusText = document.getElementById('statusText');
+            const connectBtn = document.getElementById('connectBtn');
+            const disconnectBtn = document.getElementById('disconnectBtn');
+
+            if (connected) {
+                statusIcon.className = 'fas fa-circle status-online';
+                statusText.textContent = 'Connecté';
+                connectBtn.classList.add('d-none');
+                disconnectBtn.classList.remove('d-none');
+            } else {
+                statusIcon.className = 'fas fa-circle status-offline';
+                statusText.textContent = 'Déconnecté';
+                connectBtn.classList.remove('d-none');
+                disconnectBtn.classList.add('d-none');
+            }
+        }
+
+        function updateDuration() {
+            if (!startTime) return;
+            
+            const elapsed = Date.now() - startTime;
+            const minutes = Math.floor(elapsed / 60000);
+            const seconds = Math.floor((elapsed % 60000) / 1000);
+            
+            document.getElementById('duration').textContent = 
+                `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+            
+            setTimeout(updateDuration, 1000);
+        }
+
+        function detectHeartRate() {
+            if (ecgData.length < 50) return;
+            
+            // Détection simple de pics
+            const recentData = ecgData.slice(-50);
+            const threshold = Math.max(...recentData) * 0.7;
+            let peaks = 0;
+            
+            for (let i = 1; i < recentData.length - 1; i++) {
+                if (recentData[i] > threshold && 
+                    recentData[i] > recentData[i-1] && 
+                    recentData[i] > recentData[i+1]) {
+                    peaks++;
+                }
+            }
+            
+            document.getElementById('rPeaks').textContent = peaks;
+            
+            if (peaks > 0 && timestamps.length >= 50) {
+                const duration = timestamps[timestamps.length - 1] - timestamps[timestamps.length - 50];
+                if (duration > 0) {
+                    const bpm = Math.round((peaks / duration) * 60);
+                    document.getElementById('heartRate').textContent = bpm;
+                }
+            }
+        }
+    </script>
+</body>
+</html>

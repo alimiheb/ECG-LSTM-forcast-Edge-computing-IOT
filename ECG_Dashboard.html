@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ECG IoT Dashboard - Edge Computing + LSTM</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <!-- Utilise la version locale de Paho MQTT -->
+    <script src="MosquittoDashboard/vendor/paho/js/paho-mqtt-min.js"></script>
+    <style>
+        :root {
+            --primary-color: #2c3e50;
+            --secondary-color: #3498db;
+            --success-color: #27ae60;
+            --danger-color: #e74c3c;
+            --warning-color: #f39c12;
+            --background: #ecf0f1;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: var(--background);
+            color: var(--primary-color);
+        }
+
+        .dashboard-header {
+            background: linear-gradient(135deg, var(--primary-color), var(--secondary-color));
+            color: white;
+            padding: 20px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+
+        .status-badge {
+            display: inline-block;
+            padding: 5px 15px;
+            border-radius: 20px;
+            font-size: 0.9em;
+            font-weight: bold;
+        }
+
+        .status-connected {
+            background-color: var(--success-color);
+            color: white;
+        }
+
+        .status-disconnected {
+            background-color: var(--danger-color);
+            color: white;
+        }
+
+        .card {
+            border: none;
+            border-radius: 10px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            margin-bottom: 20px;
+            transition: transform 0.2s;
+        }
+
+        .card:hover {
+            transform: translateY(-5px);
+        }
+
+        .card-header {
+            background: linear-gradient(135deg, var(--secondary-color), #5dade2);
+            color: white;
+            font-weight: bold;
+            border-radius: 10px 10px 0 0 !important;
+        }
+
+        .metric-value {
+            font-size: 2.5em;
+            font-weight: bold;
+            color: var(--secondary-color);
+        }
+
+        .metric-label {
+            font-size: 0.9em;
+            color: #7f8c8d;
+            text-transform: uppercase;
+        }
+
+        .heart-icon {
+            color: var(--danger-color);
+            animation: heartbeat 1.5s infinite;
+        }
+
+        @keyframes heartbeat {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.1); }
+        }
+
+        .alert-item {
+            padding: 10px;
+            margin: 5px 0;
+            border-radius: 5px;
+            border-left: 4px solid;
+        }
+
+        .alert-normal {
+            background-color: #d4edda;
+            border-color: var(--success-color);
+        }
+
+        .alert-warning {
+            background-color: #fff3cd;
+            border-color: var(--warning-color);
+        }
+
+        .alert-danger {
+            background-color: #f8d7da;
+            border-color: var(--danger-color);
+        }
+
+        #ecgChart {
+            height: 300px !important;
+        }
+
+        .quality-bar {
+            height: 10px;
+            border-radius: 5px;
+            background: linear-gradient(90deg, var(--danger-color), var(--warning-color), var(--success-color));
+            position: relative;
+        }
+
+        .quality-indicator {
+            position: absolute;
+            width: 4px;
+            height: 14px;
+            background: white;
+            border: 2px solid var(--primary-color);
+            top: -2px;
+            border-radius: 2px;
+        }
+
+        .blink {
+            animation: blinker 1s linear infinite;
+        }
+
+        @keyframes blinker {
+            50% { opacity: 0.5; }
+        }
+
+        .connection-panel {
+            background: white;
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+        }
+
+        .btn-connect {
+            background: var(--success-color);
+            color: white;
+            border: none;
+            padding: 10px 30px;
+            border-radius: 5px;
+            font-weight: bold;
+        }
+
+        .btn-connect:hover {
+            background: #229954;
+        }
+
+        .btn-disconnect {
+            background: var(--danger-color);
+            color: white;
+            border: none;
+            padding: 10px 30px;
+            border-radius: 5px;
+            font-weight: bold;
+        }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 15px;
+        }
+
+        .stat-box {
+            background: white;
+            padding: 15px;
+            border-radius: 8px;
+            text-align: center;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.05);
+        }
+
+        .stat-icon {
+            font-size: 2em;
+            margin-bottom: 10px;
+        }
+    </style>
+</head>
+<body>
+    <div class="dashboard-header">
+        <div class="container-fluid">
+            <div class="row align-items-center">
+                <div class="col-md-6">
+                    <h2><i class="fas fa-heartbeat"></i> ECG IoT Dashboard</h2>
+                    <p class="mb-0">Edge Computing + LSTM Reconstruction</p>
+                </div>
+                <div class="col-md-6 text-end">
+                    <span id="connectionStatus" class="status-badge status-disconnected">
+                        <i class="fas fa-circle"></i> Déconnecté
+                    </span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="container-fluid mt-4">
+        <!-- Panneau de connexion -->
+        <div class="connection-panel">
+            <div class="row align-items-center">
+                <div class="col-md-3">
+                    <label>Broker MQTT</label>
+                    <input type="text" class="form-control" id="brokerHost" value="localhost" placeholder="localhost">
+                </div>
+                <div class="col-md-2">
+                    <label>Port WebSocket</label>
+                    <input type="number" class="form-control" id="brokerPort" value="9001" placeholder="9001">
+                </div>
+                <div class="col-md-3">
+                    <label>Topic ECG</label>
+                    <input type="text" class="form-control" id="ecgTopic" value="ecg/data" placeholder="ecg/data">
+                </div>
+                <div class="col-md-4 text-end">
+                    <label class="d-block">&nbsp;</label>
+                    <button class="btn btn-connect" id="connectBtn" onclick="connectMQTT()">
+                        <i class="fas fa-plug"></i> Connecter
+                    </button>
+                    <button class="btn btn-disconnect d-none" id="disconnectBtn" onclick="disconnectMQTT()">
+                        <i class="fas fa-times"></i> Déconnecter
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div class="row">
+            <!-- Signal ECG temps réel -->
+            <div class="col-lg-8">
+                <div class="card">
+                    <div class="card-header">
+                        <i class="fas fa-chart-line"></i> Signal ECG en Temps Réel
+                        <span class="float-end" id="dataRate">0 points/s</span>
+                    </div>
+                    <div class="card-body">
+                        <canvas id="ecgChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Stats MQTT -->
+                <div class="card">
+                    <div class="card-header">
+                        <i class="fas fa-network-wired"></i> Statistiques MQTT
+                    </div>
+                    <div class="card-body">
+                        <div class="stats-grid">
+                            <div class="stat-box">
+                                <div class="stat-icon"><i class="fas fa-envelope text-primary"></i></div>
+                                <div class="metric-value" id="messagesReceived">0</div>
+                                <div class="metric-label">Messages Reçus</div>
+                            </div>
+                            <div class="stat-box">
+                                <div class="stat-icon"><i class="fas fa-users text-success"></i></div>
+                                <div class="metric-value" id="clientsConnected">0</div>
+                                <div class="metric-label">Clients Connectés</div>
+                            </div>
+                            <div class="stat-box">
+                                <div class="stat-icon"><i class="fas fa-database text-info"></i></div>
+                                <div class="metric-value" id="totalPoints">0</div>
+                                <div class="metric-label">Points Totaux</div>
+                            </div>
+                            <div class="stat-box">
+                                <div class="stat-icon"><i class="fas fa-clock text-warning"></i></div>
+                                <div class="metric-value" id="uptime">00:00:00</div>
+                                <div class="metric-label">Durée Session</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Panneau latéral droit -->
+            <div class="col-lg-4">
+                <!-- Fréquence cardiaque -->
+                <div class="card">
+                    <div class="card-header">
+                        <i class="fas fa-heart heart-icon"></i> Fréquence Cardiaque
+                    </div>
+                    <div class="card-body text-center">
+                        <div class="metric-value" id="heartRate">--</div>
+                        <div class="metric-label">BPM (Battements par minute)</div>
+                        <div class="mt-3">
+                            <span class="badge bg-success" id="rhythmStatus">En attente...</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Métriques LSTM -->
+                <div class="card">
+                    <div class="card-header">
+                        <i class="fas fa-brain"></i> Reconstruction LSTM
+                    </div>
+                    <div class="card-body">
+                        <div class="mb-3">
+                            <label>Qualité de Reconstruction</label>
+                            <div class="quality-bar">
+                                <div class="quality-indicator" id="qualityIndicator" style="left: 0%"></div>
+                            </div>
+                            <div class="text-center mt-2">
+                                <span class="metric-value" style="font-size: 1.5em" id="lstmQuality">--</span>
+                                <span class="metric-label">%</span>
+                            </div>
+                        </div>
+                        <div class="row text-center">
+                            <div class="col-6">
+                                <div class="metric-label">MSE</div>
+                                <div class="fw-bold" id="lstmMSE">--</div>
+                            </div>
+                            <div class="col-6">
+                                <div class="metric-label">Corrélation</div>
+                                <div class="fw-bold" id="lstmCorr">--</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Alertes -->
+                <div class="card">
+                    <div class="card-header">
+                        <i class="fas fa-bell"></i> Alertes Médicales
+                        <span class="badge bg-danger float-end" id="alertCount">0</span>
+                    </div>
+                    <div class="card-body" id="alertsContainer">
+                        <div class="alert-item alert-normal">
+                            <i class="fas fa-check-circle"></i> Système prêt
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Statistiques détaillées -->
+                <div class="card">
+                    <div class="card-header">
+                        <i class="fas fa-chart-bar"></i> Statistiques Détaillées
+                    </div>
+                    <div class="card-body">
+                        <small>
+                            <div class="d-flex justify-content-between mb-2">
+                                <span>Compression IoT:</span>
+                                <strong id="compressionRate">96%</strong>
+                            </div>
+                            <div class="d-flex justify-content-between mb-2">
+                                <span>Points échantillonnés:</span>
+                                <strong id="sampledPoints">0</strong>
+                            </div>
+                            <div class="d-flex justify-content-between mb-2">
+                                <span>Signal reconstruit:</span>
+                                <strong id="reconstructedPoints">0</strong>
+                            </div>
+                            <div class="d-flex justify-content-between mb-2">
+                                <span>Pics R détectés:</span>
+                                <strong id="rPeaksDetected">0</strong>
+                            </div>
+                            <div class="d-flex justify-content-between">
+                                <span>Méthode:</span>
+                                <strong id="reconstructionMethod">LSTM+GP Fusion</strong>
+                            </div>
+                        </small>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Variables globales
+        let mqttClient = null;
+        let ecgData = [];
+        let timestamps = [];
+        let messageCount = 0;
+        let startTime = null;
+        let ecgChart = null;
+        const MAX_POINTS = 200; // Nombre de points à afficher
+
+        // Initialisation du graphique
+        const ctx = document.getElementById('ecgChart').getContext('2d');
+        ecgChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [{
+                    label: 'ECG Signal',
+                    data: [],
+                    borderColor: '#e74c3c',
+                    backgroundColor: 'rgba(231, 76, 60, 0.1)',
+                    borderWidth: 2,
+                    tension: 0.4,
+                    pointRadius: 0,
+                    fill: true
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: false,
+                scales: {
+                    x: {
+                        display: true,
+                        title: { display: true, text: 'Temps (s)' }
+                    },
+                    y: {
+                        display: true,
+                        title: { display: true, text: 'Amplitude (mV)' },
+                        suggestedMin: -0.5,
+                        suggestedMax: 1.5
+                    }
+                },
+                plugins: {
+                    legend: { display: false }
+                }
+            }
+        });
+
+        // Connexion MQTT via WebSocket
+        function connectMQTT() {
+            const host = document.getElementById('brokerHost').value;
+            const port = parseInt(document.getElementById('brokerPort').value);
+            const topic = document.getElementById('ecgTopic').value;
+
+            try {
+                // Vérifier que Paho est chargé
+                if (typeof Paho === 'undefined') {
+                    addAlert('❌ Bibliothèque MQTT non chargée. Rechargez la page.', 'danger');
+                    return;
+                }
+                
+                // Utilise WebSocket pour la connexion depuis le navigateur
+                mqttClient = new Paho.MQTT.Client(host, port, "/mqtt", "ecg_dashboard_" + Date.now());
+
+                mqttClient.onConnectionLost = onConnectionLost;
+                mqttClient.onMessageArrived = onMessageArrived;
+
+                console.log('Tentative de connexion à ws://' + host + ':' + port + '/mqtt');
+                addAlert('Connexion au broker...', 'warning');
+
+                mqttClient.connect({
+                    timeout: 10,
+                    useSSL: false,
+                    onSuccess: () => {
+                        console.log('Connecté avec succès !');
+                        updateConnectionStatus(true);
+                        mqttClient.subscribe(topic);
+                        console.log('Abonné au topic: ' + topic);
+                        startTime = Date.now();
+                        updateUptime();
+                        addAlert('✅ Connecté au broker MQTT', 'success');
+                        addAlert('📡 Abonné au topic: ' + topic, 'success');
+                    },
+                    onFailure: (err) => {
+                        console.error('Échec de connexion:', err);
+                        addAlert('❌ Échec de connexion: ' + err.errorMessage, 'danger');
+                        addAlert('💡 Vérifiez que Mosquitto écoute sur le port ' + port, 'warning');
+                    }
+                });
+            } catch (error) {
+                console.error('Erreur:', error);
+                addAlert('❌ Erreur: ' + error.message, 'danger');
+            }
+        }
+
+        function disconnectMQTT() {
+            if (mqttClient && mqttClient.isConnected()) {
+                mqttClient.disconnect();
+                updateConnectionStatus(false);
+                addAlert('Déconnecté du broker', 'warning');
+            }
+        }
+
+        function onConnectionLost(responseObject) {
+            if (responseObject.errorCode !== 0) {
+                updateConnectionStatus(false);
+                addAlert('Connexion perdue: ' + responseObject.errorMessage, 'danger');
+            }
+        }
+
+        function onMessageArrived(message) {
+            try {
+                console.log('Message reçu:', message.payloadString);
+                const data = JSON.parse(message.payloadString);
+                
+                // Mise à jour des données ECG
+                ecgData.push(data.amplitude);
+                timestamps.push(data.timestamp);
+                
+                if (ecgData.length > MAX_POINTS) {
+                    ecgData.shift();
+                    timestamps.shift();
+                }
+                
+                // Mise à jour du graphique
+                ecgChart.data.labels = timestamps.map(t => t.toFixed(2));
+                ecgChart.data.datasets[0].data = ecgData;
+                ecgChart.update('none');
+                
+                // Mise à jour des stats
+                messageCount++;
+                document.getElementById('messagesReceived').textContent = messageCount;
+                document.getElementById('totalPoints').textContent = ecgData.length;
+                document.getElementById('sampledPoints').textContent = messageCount;
+                
+                // Calcul du débit
+                if (startTime) {
+                    const elapsed = (Date.now() - startTime) / 1000;
+                    const rate = (messageCount / elapsed).toFixed(1);
+                    document.getElementById('dataRate').textContent = rate + ' points/s';
+                }
+                
+                // Détection de pics R (simplifiée)
+                detectRPeaks();
+                
+                // Simulation de métriques LSTM (à remplacer par vraies valeurs)
+                updateLSTMMetrics();
+                
+            } catch (e) {
+                console.error('Erreur parsing message:', e);
+            }
+        }
+
+        function detectRPeaks() {
+            if (ecgData.length < 50) return;
+            
+            // Détection simple de pics
+            const threshold = Math.max(...ecgData.slice(-50)) * 0.7;
+            let peaks = 0;
+            
+            for (let i = ecgData.length - 49; i < ecgData.length - 1; i++) {
+                if (ecgData[i] > threshold && 
+                    ecgData[i] > ecgData[i-1] && 
+                    ecgData[i] > ecgData[i+1]) {
+                    peaks++;
+                }
+            }
+            
+            if (peaks > 0) {
+                // Calcul fréquence cardiaque (simplifié)
+                const duration = timestamps[timestamps.length - 1] - timestamps[timestamps.length - 50];
+                if (duration > 0) {
+                    const bpm = Math.round((peaks / duration) * 60);
+                    document.getElementById('heartRate').textContent = bpm;
+                    document.getElementById('rPeaksDetected').textContent = peaks;
+                    
+                    // Évaluation du rythme
+                    let status = '';
+                    let badgeClass = '';
+                    if (bpm < 60) {
+                        status = 'Bradycardie';
+                        badgeClass = 'bg-warning';
+                    } else if (bpm > 100) {
+                        status = 'Tachycardie';
+                        badgeClass = 'bg-danger';
+                    } else {
+                        status = 'Rythme Normal';
+                        badgeClass = 'bg-success';
+                    }
+                    
+                    const rhythmBadge = document.getElementById('rhythmStatus');
+                    rhythmBadge.textContent = status;
+                    rhythmBadge.className = 'badge ' + badgeClass;
+                }
+            }
+        }
+
+        function updateLSTMMetrics() {
+            // Simulation de métriques LSTM (vous pouvez les recevoir via MQTT)
+            const quality = 85 + Math.random() * 10;
+            document.getElementById('lstmQuality').textContent = quality.toFixed(1);
+            document.getElementById('qualityIndicator').style.left = quality + '%';
+            
+            document.getElementById('lstmMSE').textContent = (0.002 + Math.random() * 0.001).toFixed(4);
+            document.getElementById('lstmCorr').textContent = (0.95 + Math.random() * 0.04).toFixed(3);
+            
+            // Mise à jour nombre de points reconstruits (estimation)
+            document.getElementById('reconstructedPoints').textContent = Math.round(messageCount * 25);
+        }
+
+        function updateConnectionStatus(connected) {
+            const statusBadge = document.getElementById('connectionStatus');
+            const connectBtn = document.getElementById('connectBtn');
+            const disconnectBtn = document.getElementById('disconnectBtn');
+            
+            if (connected) {
+                statusBadge.className = 'status-badge status-connected blink';
+                statusBadge.innerHTML = '<i class="fas fa-circle"></i> Connecté';
+                connectBtn.classList.add('d-none');
+                disconnectBtn.classList.remove('d-none');
+                document.getElementById('clientsConnected').textContent = '2';
+            } else {
+                statusBadge.className = 'status-badge status-disconnected';
+                statusBadge.innerHTML = '<i class="fas fa-circle"></i> Déconnecté';
+                connectBtn.classList.remove('d-none');
+                disconnectBtn.classList.add('d-none');
+                document.getElementById('clientsConnected').textContent = '0';
+            }
+        }
+
+        function updateUptime() {
+            if (!startTime) return;
+            
+            const elapsed = Date.now() - startTime;
+            const hours = Math.floor(elapsed / 3600000);
+            const minutes = Math.floor((elapsed % 3600000) / 60000);
+            const seconds = Math.floor((elapsed % 60000) / 1000);
+            
+            document.getElementById('uptime').textContent = 
+                `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+            
+            setTimeout(updateUptime, 1000);
+        }
+
+        function addAlert(message, type) {
+            const container = document.getElementById('alertsContainer');
+            const alertDiv = document.createElement('div');
+            const iconClass = type === 'success' ? 'check-circle' : type === 'danger' ? 'exclamation-triangle' : 'info-circle';
+            
+            alertDiv.className = `alert-item alert-${type === 'success' ? 'normal' : type}`;
+            alertDiv.innerHTML = `<i class="fas fa-${iconClass}"></i> ${message}`;
+            
+            container.insertBefore(alertDiv, container.firstChild);
+            
+            // Garder seulement les 5 dernières alertes
+            while (container.children.length > 5) {
+                container.removeChild(container.lastChild);
+            }
+            
+            // Mise à jour du compteur
+            const alertCount = document.getElementById('alertCount');
+            alertCount.textContent = container.children.length;
+        }
+    </script>
+</body>
+</html>
